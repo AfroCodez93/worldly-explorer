@@ -81,7 +81,9 @@
   .dpad button, .abtn {
     border: none; background: rgba(255,255,255,.14); color: #fff; font-size: 20px; border-radius: 10px; cursor: pointer;
   }
-  .dpad button:active, .abtn:active { background: rgba(255,255,255,.3); }
+  .dpad button:active, .abtn:active, .dpad button.on { background: rgba(255,255,255,.3); }
+  /* the browser must not scroll or zoom when a finger is on the controls */
+  .pad, .dpad, .dpad button, .abtn { touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   .dpad .u { grid-area: 1 / 2; } .dpad .l { grid-area: 2 / 1; } .dpad .r { grid-area: 2 / 3; } .dpad .d { grid-area: 3 / 2; }
   .abtn { width: 84px; height: 84px; border-radius: 50%; background: var(--coral); font-weight: 700; font-size: 16px; }
   .help { color: #b9c4dd; font-size: 12px; text-align: center; margin-top: 10px; line-height: 1.5; }
@@ -396,12 +398,25 @@ addEventListener('keydown', e => {
   else if (e.key === 'Escape' && mode === 'panel' && !quiz) closePanel();
 });
 addEventListener('keyup', e => { if (KEYMAP[e.key]) held.delete(KEYMAP[e.key]); });
-addEventListener('blur', () => held.clear());
-document.querySelectorAll('.dpad button').forEach(b => {
-  const d = b.dataset.dir;
-  const on = e => { e.preventDefault(); held.add(d); }, off = e => { e.preventDefault(); held.delete(d); };
-  b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off);
-});
+addEventListener('blur', () => { held.clear(); setPadDir(null); });
+// The pad follows the finger: press anywhere on it and slide to change direction without lifting.
+let padDir = null;
+const dpad = document.querySelector('.dpad');
+function setPadDir(d) {
+  padDir = d;
+  dpad.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dir === d));
+}
+function padFromPoint(e) {
+  const r = dpad.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  if (Math.hypot(dx, dy) < r.width * 0.12) return null;            // dead zone in the middle
+  return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+}
+dpad.addEventListener('pointerdown', e => { e.preventDefault(); try { dpad.setPointerCapture(e.pointerId); } catch (err) {} setPadDir(padFromPoint(e)); });
+dpad.addEventListener('pointermove', e => { if (dpad.hasPointerCapture && dpad.hasPointerCapture(e.pointerId)) { e.preventDefault(); setPadDir(padFromPoint(e)); } });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => dpad.addEventListener(t, () => setPadDir(null)));
+document.querySelector('.pad').addEventListener('contextmenu', e => e.preventDefault());
+document.querySelector('.pad').addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 el('aBtn').addEventListener('click', interact);
 
 // ---------- update ----------
@@ -416,7 +431,7 @@ function update() {
     return;
   }
   if (mode !== 'walk') return;
-  const dir = ['up', 'down', 'left', 'right'].find(d => held.has(d));
+  const dir = ['up', 'down', 'left', 'right'].find(d => held.has(d) || padDir === d);
   if (!dir) return;
   state.dir = dir;
   const [dx, dy] = DIRS[dir];
