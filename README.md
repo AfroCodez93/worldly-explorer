@@ -88,9 +88,11 @@ supabase functions deploy stripe-webhook --no-verify-jwt   # Stripe can't send a
 `adventure/index.html` is a standalone, playable prototype set on the National Mall in Washington, DC. It is **not linked from the app yet** (the home page still shows "Coming soon"); open `/adventure/` directly to try it.
 
 - Walk around, talk to 7 locals to learn 13 facts, find 3 hidden items, and shop with earned coins.
+- **Field Notebook:** a collection book with one page per landmark (7 total). Pages start locked as "? ? ?" with a silhouette and a hint. Walking within a few tiles of a landmark, or learning a fact about it, unlocks its page and earns 5 coins; its facts then fill in as you learn them. The top bar only names landmarks you have discovered.
 - After 6 facts, Ranger Dee gives a 5-question pop quiz (4 to pass). Failing means reviewing the notebook before a retry. Passing earns the DC passport stamp.
 - All art is original and drawn in code. Progress is saved in the browser only; account sync comes when it is integrated.
-- All facts, items and quiz questions are in the `FACTS`, `ITEMS` and `SHOP` objects at the top of the script.
+- All content is in the script at the top of the file: `FACTS`, `POIS` (landmark pages, hints and blurbs), `ITEMS`, `SHOP`. Tuning knobs: `DISCOVER_RADIUS`, `DISCOVER_BONUS`, `QUIZ_UNLOCK`, `QUIZ_PASS`.
+- Adding a city later means a new set of `FACTS`, `POIS`, map and NPCs. Every fact's `place` must match a `POIS` name.
 
 ## AI cost control
 

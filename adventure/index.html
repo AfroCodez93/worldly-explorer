@@ -75,6 +75,31 @@
   .opt.wrong { border-color: var(--wrong); background: #fbe9ed; }
   .progress { color: var(--fog); font-size: 12px; }
 
+  /* landmark collection pages */
+  .lm-bar { height: 10px; background: var(--parchment-dark); border-radius: 5px; overflow: hidden; margin: 6px 0 12px; }
+  .lm-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--coral), var(--gold-light), var(--teal)); transition: width .3s; }
+  .lm { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 2px solid var(--parchment-dark); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+  .lm.found { border-color: var(--teal); }
+  .lm .thumb { flex: 0 0 92px; height: 68px; display: flex; align-items: center; justify-content: center; background: #e6f4e8; border-radius: 6px; overflow: hidden; }
+  .lm .thumb img { max-width: 88px; max-height: 64px; image-rendering: pixelated; }
+  .lm.locked .thumb { background: #e4e0d6; }
+  .lm.locked .thumb img { filter: brightness(0) opacity(.3); }
+  .lm .body { flex: 1; min-width: 0; }
+  .lm-name { font-family: 'Playfair Display', serif; font-weight: 700; font-size: 16px; }
+  .lm.locked .lm-name { color: var(--fog); letter-spacing: 2px; }
+  .lm-sub { color: var(--fog); font-size: 12px; margin: 2px 0 6px; }
+  .lm .fact { font-size: 13px; }
+  .toast {
+    position: absolute; top: 3%; left: 50%; transform: translateX(-50%); max-width: 92%; line-height: 1.35; text-align: center;
+    background: var(--ink); color: var(--gold-light); border: 2px solid var(--gold-light); border-radius: 20px;
+    padding: 6px 14px; font-size: clamp(12px, 2.4vw, 15px); font-weight: 600; box-shadow: 0 4px 0 rgba(0,0,0,.35);
+    pointer-events: none; animation: toastIn .25s ease;
+  }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+  /* on phones the notebook, quiz and shop use the whole screen instead of the small map window */
+  @media (max-width: 640px) { .panel { position: fixed; inset: 8px; z-index: 20; } }
+
   /* touch controls */
   .pad { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; gap: 12px; }
   .dpad { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(3, 52px); }
@@ -99,12 +124,14 @@
   <div class="hud">
     <span class="pill">🪙 <b id="hudCoins">0</b></span>
     <span class="pill">📖 Facts <b id="hudFacts">0/0</b></span>
+    <span class="pill">📍 <b id="hudLm">0/0</b></span>
     <span class="pill" id="hudPlace">The National Mall</span>
     <span class="spacer"></span>
     <button class="btn" id="notebookBtn">📓 Notebook</button>
   </div>
   <div class="stage">
     <canvas id="game" width="240" height="176" aria-label="Game map of the National Mall in Washington, DC"></canvas>
+    <div class="toast" id="toast" hidden></div>
     <div class="dialog" id="dialog" hidden><div class="who" id="dialogWho"></div><span id="dialogText"></span><span class="more">▼</span></div>
     <div class="panel" id="panel" hidden></div>
   </div>
@@ -129,8 +156,9 @@
 const T = 16, VIEW_W = 15, VIEW_H = 11, MAP_W = 44, MAP_H = 24;
 const SAVE_KEY = 'we_adventure_dc_v1';
 const QUIZ_UNLOCK = 6, QUIZ_LEN = 5, QUIZ_PASS = 4;
+const DISCOVER_RADIUS = 2.5, DISCOVER_BONUS = 5;   // tiles away to discover a landmark; coins for finding one
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
 // ---------- content ----------
@@ -205,6 +233,32 @@ const LANDMARKS = [
 ];
 LANDMARKS.forEach(l => fill(l.x, l.y, l.w, l.h, SOLID));
 
+// Collection pages: one per place that has facts. `name` must match FACTS[...].place.
+// rect = [x, y, w, h] in tiles; walking within DISCOVER_RADIUS of it discovers the page.
+const POIS = [
+  { id: 'lincoln',    name: 'Lincoln Memorial',    rect: [2, 9, 5, 4],   art: 'lincoln',
+    hint: 'A white marble temple with tall columns at the far west end of the Mall.',
+    blurb: 'A memorial to President Abraham Lincoln, at the west end of the National Mall.' },
+  { id: 'pool',       name: 'Reflecting Pool',     rect: [9, 10, 10, 2], art: 'pool',
+    hint: 'A long, still pool of water stretching east from the memorial.',
+    blurb: 'A long pool between the Lincoln Memorial and the Washington Monument.' },
+  { id: 'monument',   name: 'Washington Monument', rect: [22, 9, 2, 3],  art: 'monument',
+    hint: 'A tall white tower you can spot from almost anywhere on the Mall.',
+    blurb: 'A tall stone obelisk honoring George Washington, the first U.S. president.' },
+  { id: 'whitehouse', name: 'White House',         rect: [20, 2, 6, 3],  art: 'whitehouse',
+    hint: 'A famous white mansion with a flag, north of the tall tower.',
+    blurb: 'The home and workplace of the U.S. president.' },
+  { id: 'capitol',    name: 'U.S. Capitol',        rect: [36, 8, 6, 5],  art: 'capitol',
+    hint: 'A grand domed building at the east end of the Mall, where laws are made.',
+    blurb: 'The building where the U.S. Congress meets.' },
+  { id: 'castle',     name: 'Smithsonian Castle',  rect: [28, 16, 5, 4], art: 'castle',
+    hint: 'A red stone building with pointed towers, south of the main walk.',
+    blurb: 'The Smithsonian\'s first building, with its famous red towers.' },
+  { id: 'basin',      name: 'Tidal Basin',         rect: [8, 17, 8, 5],  art: 'basin',
+    hint: 'A pond ringed with pink trees in the south-west corner of the Mall.',
+    blurb: 'A man-made inlet by the Potomac River, ringed by cherry trees.' },
+];
+
 const NPCS = [
   { id: 'maya', name: 'Maya, tour guide', x: 8, y: 12, skin: '#8d5a3b', hair: '#1c1310', shirt: '#ff6b4a', facts: ['lincoln_columns', 'mlk_speech'],
     hello: 'Welcome to the Lincoln Memorial! Count the columns if you like.' },
@@ -225,7 +279,7 @@ const NPCS = [
 const ITEM_SPOTS = [ { id: 'blossom', x: 10, y: 22 }, { id: 'halfsmoke', x: 38, y: 14 }, { id: 'gogo', x: 4, y: 16 } ];
 
 // ---------- state ----------
-const fresh = () => ({ x: 22, y: 14, dir: 'down', facts: [], items: [], bought: [], coins: 0, hatOn: false, needsReview: false, stamp: false, met: [] });
+const fresh = () => ({ x: 22, y: 14, dir: 'down', facts: [], items: [], bought: [], coins: 0, hatOn: false, needsReview: false, stamp: false, met: [], landmarks: [] });
 let state = fresh();
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && Array.isArray(s.facts)) state = Object.assign(fresh(), s); } catch (e) {}
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {} };
@@ -246,8 +300,10 @@ const el = id => document.getElementById(id);
 function updateHud() {
   el('hudCoins').textContent = state.coins;
   el('hudFacts').textContent = `${state.facts.length}/${FACT_IDS.length}`;
-  const near = LANDMARKS.filter(l => l.id !== 'stall').map(l => ({ l, d: Math.hypot(l.x + l.w / 2 - state.x, l.y + l.h / 2 - state.y) })).sort((a, b) => a.d - b.d)[0];
-  el('hudPlace').textContent = near && near.d < 7 ? near.l.name : 'The National Mall';
+  el('hudLm').textContent = `${state.landmarks.length}/${POIS.length}`;
+  // Only name places the player has already discovered, so the notebook's "???" pages stay a surprise.
+  const near = POIS.filter(p => state.landmarks.includes(p.id)).map(p => ({ p, d: distToRect(state.x, state.y, p.rect) })).sort((a, b) => a.d - b.d)[0];
+  el('hudPlace').textContent = near && near.d < 6 ? near.p.name : 'The National Mall';
 }
 
 // ---------- dialog ----------
@@ -271,18 +327,53 @@ function openPanel(html) { el('panel').innerHTML = html; el('panel').hidden = fa
 function closePanel() { el('panel').hidden = true; mode = 'walk'; }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Pixel-art thumbnails for the landmark pages, drawn once with the same art code as the map.
+const thumbCache = {};
+function landmarkThumb(poi) {
+  if (thumbCache[poi.id]) return thumbCache[poi.id];
+  const specs = { lincoln: [80, 64, drawLincoln, 0], monument: [32, 100, drawMonument, 52], whitehouse: [96, 54, drawWhiteHouse, 6], capitol: [96, 80, drawCapitol, 0], castle: [80, 64, drawCastle, 0] };
+  const c = document.createElement('canvas');
+  const prev = ctx;
+  try {
+    if (specs[poi.art]) {
+      const [w, h, fn, oy] = specs[poi.art]; c.width = w; c.height = h;
+      ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false; fn(0, oy);
+    } else {                                           // water scenes are built from map tiles
+      const grid = poi.art === 'pool' ? [6, 4] : [5, 5];
+      c.width = grid[0] * T; c.height = grid[1] * T; ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+      for (let j = 0; j < grid[1]; j++) for (let i = 0; i < grid[0]; i++) {
+        const edge = i === 0 || j === 0 || i === grid[0] - 1 || j === grid[1] - 1;
+        const t = poi.art === 'pool' ? (j === 0 || j === grid[1] - 1 ? G : WATER) : (edge ? CHERRY : WATER);
+        drawTile(t, i + 40, j + 40, i * T, j * T);
+      }
+    }
+  } finally { ctx = prev; }
+  return (thumbCache[poi.id] = c.toDataURL());
+}
+
 function openNotebook() {
   if (mode === 'dialog') return;
   state.needsReview = false; save();
-  const places = [...new Set(FACT_IDS.map(id => FACTS[id].place))];
+  const found = state.landmarks.length, total = POIS.length;
   let h = `<button class="btn close" data-close>Close ✕</button><h2>📓 Field Notebook</h2>
-    <div>🪙 <b>${state.coins}</b> coins · 📖 <b>${state.facts.length}/${FACT_IDS.length}</b> facts</div>`;
+    <div>🪙 <b>${state.coins}</b> coins · 📖 <b>${state.facts.length}/${FACT_IDS.length}</b> facts · 📍 <b>${found}/${total}</b> landmarks</div>`;
   if (state.stamp) h += `<div class="stamp">✓ Washington, DC · Passport stamp</div>`;
-  places.forEach(p => {
-    h += `<h3>${esc(p)}</h3>`;
-    FACT_IDS.filter(id => FACTS[id].place === p).forEach(id => {
-      h += state.facts.includes(id) ? `<div class="fact">${esc(FACTS[id].text)}</div>` : `<div class="fact locked">Not learned yet. Someone nearby knows this one.</div>`;
-    });
+  h += `<h3>Landmarks discovered</h3><div class="lm-bar" aria-hidden="true"><i style="width:${Math.round(found / total * 100)}%"></i></div>`;
+  if (found === total) h += `<div class="fact" style="margin-bottom:10px">🎉 You've discovered every landmark on the Mall!</div>`;
+  POIS.forEach(poi => {
+    const open = state.landmarks.includes(poi.id);
+    const ids = FACT_IDS.filter(id => FACTS[id].place === poi.name);
+    const got = ids.filter(id => state.facts.includes(id)).length;
+    h += `<div class="lm ${open ? 'found' : 'locked'}" data-landmark="${poi.id}"><div class="thumb"><img alt="" src="${landmarkThumb(poi)}"></div><div class="body">`;
+    if (!open) {
+      h += `<div class="lm-name">? ? ?</div><div class="lm-sub">Undiscovered landmark</div><div class="fact locked">Hint: ${esc(poi.hint)}</div>`;
+    } else {
+      h += `<div class="lm-name">${esc(poi.name)}</div><div class="lm-sub">${esc(poi.blurb)} · Facts ${got}/${ids.length}</div>`;
+      ids.forEach(id => {
+        h += state.facts.includes(id) ? `<div class="fact">${esc(FACTS[id].text)}</div>` : `<div class="fact locked">Not learned yet. Someone nearby knows this one.</div>`;
+      });
+    }
+    h += `</div></div>`;
   });
   h += `<h3>Collection</h3>`;
   const owned = [...state.items.map(i => ITEMS[i]), ...state.bought.map(i => SHOP[i])];
@@ -354,6 +445,27 @@ el('panel').addEventListener('click', e => {
 el('notebookBtn').addEventListener('click', () => { if (mode === 'panel' && !quiz) closePanel(); else if (mode === 'walk') openNotebook(); });
 
 // ---------- interactions ----------
+const toastQueue = []; let toastBusy = false;
+function toast(text) { toastQueue.push(text); if (!toastBusy) nextToast(); }
+function nextToast() {                      // one message at a time so simultaneous discoveries all get seen
+  const t = el('toast');
+  if (!toastQueue.length) { t.hidden = true; toastBusy = false; return; }
+  toastBusy = true; t.textContent = toastQueue.shift(); t.hidden = false;
+  setTimeout(nextToast, 2400);
+}
+function distToRect(x, y, [rx, ry, rw, rh]) {
+  const dx = Math.max(rx - x, 0, x - (rx + rw - 1)), dy = Math.max(ry - y, 0, y - (ry + rh - 1));
+  return Math.hypot(dx, dy);
+}
+function discover(id) {
+  const poi = POIS.find(p => p.id === id);
+  if (!poi || state.landmarks.includes(id)) return false;
+  state.landmarks.push(id); state.coins += DISCOVER_BONUS; save(); updateHud();
+  toast(`📍 Discovered: ${poi.name}  +${DISCOVER_BONUS} 🪙`);
+  return true;
+}
+function checkDiscover() { POIS.forEach(p => { if (distToRect(state.x, state.y, p.rect) <= DISCOVER_RADIUS) discover(p.id); }); }
+
 function talk(npc) {
   if (npc.ranger) return talkRanger();
   const unknown = npc.facts.filter(f => !state.facts.includes(f));
@@ -364,6 +476,7 @@ function talk(npc) {
   lines.push(FACTS[f].text, `📖 Added to your notebook. +5 coins${unknown.length > 1 ? '. Talk to me again for one more!' : '.'}`);
   say(npc.name, lines, () => {
     state.facts.push(f); state.coins += 5; save(); updateHud();
+    const own = POIS.find(p => p.name === FACTS[f].place); if (own) discover(own.id);   // learning about a place discovers it
     if (state.facts.length === QUIZ_UNLOCK) say('Notebook', [`You've learned ${QUIZ_UNLOCK} facts! Ranger Dee, by the Washington Monument, has a pop quiz for you.`]);
   });
 }
@@ -427,7 +540,7 @@ function update() {
     stepFrame++;
     px = (moving.fx + (state.x - moving.fx) * stepFrame / STEP_FRAMES) * T;
     py = (moving.fy + (state.y - moving.fy) * stepFrame / STEP_FRAMES) * T;
-    if (stepFrame >= STEP_FRAMES) { moving = null; px = state.x * T; py = state.y * T; save(); updateHud(); checkItem(); }
+    if (stepFrame >= STEP_FRAMES) { moving = null; px = state.x * T; py = state.y * T; save(); updateHud(); checkDiscover(); checkItem(); }
     return;
   }
   if (mode !== 'walk') return;
@@ -568,7 +681,7 @@ if (!state.facts.length && !state.met.length) say('Welcome, explorer!', ['You\'v
 loop();
 
 // test hooks (used by automated checks; harmless in play)
-window.__adv = { get state() { return state; }, get mode() { return mode; }, solid, map, NPCS, FACTS, ITEM_SPOTS, LANDMARKS,
+window.__adv = { get state() { return state; }, get mode() { return mode; }, solid, map, NPCS, FACTS, ITEM_SPOTS, LANDMARKS, POIS,
   warp(x, y, dir) { state.x = x; state.y = y; if (dir) state.dir = dir; px = x * T; py = y * T; moving = null; updateHud(); } };
 </script>
 </body>
